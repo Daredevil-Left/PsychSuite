@@ -458,20 +458,19 @@ const AikenCalculator = ({ xlsxReady }) => {
 // --- HERRAMIENTA 2: CALCULADORA DE RANGOS ---
 
 const RangeCalculator = () => {
-    const [itemScale, setItemScale] = useState({ min: 1, max: 5 });
     const [variables, setVariables] = useState([
         {
             id: 1,
             name: "Variable 1",
-            dimensions: [{ id: 1, name: 'Dimensión 1', items: 10 }]
+            dimensions: [{ id: 1, name: 'Dimensión 1', items: 10, min: 1, max: 5 }]
         },
         {
             id: 2,
             name: "Variable 2",
-            dimensions: [{ id: 1, name: 'Dimensión 1', items: 10 }]
+            dimensions: [{ id: 1, name: 'Dimensión 1', items: 10, min: 1, max: 5 }]
         }
     ]);
-    const [levelConfig, setLevelConfig] = useState({ count: 3, template: 'levels' }); // levels: Bajo/Medio/Alto
+    const [levelConfig, setLevelConfig] = useState({ count: 3, template: 'levels', isManual: false }); // levels: Bajo/Medio/Alto
     const [levelNames, setLevelNames] = useState(["Bajo", "Medio", "Alto"]);
     const [generatedTable, setGeneratedTable] = useState(null);
     const [copySuccess, setCopySuccess] = useState(false);
@@ -484,15 +483,16 @@ const RangeCalculator = () => {
 
     // Actualizar nombres cuando cambia el conteo
     useEffect(() => {
+        if (levelConfig.isManual) return;
         const defaultNames = templates[levelConfig.count] || Array(levelConfig.count).fill("Nivel");
         setLevelNames(defaultNames);
-    }, [levelConfig.count]);
+    }, [levelConfig.count, levelConfig.isManual]);
 
     const addVariable = () => {
         const newVariable = {
             id: Date.now(),
             name: `Variable ${variables.length + 1}`,
-            dimensions: [{ id: Date.now(), name: 'Dimensión 1', items: 10 }]
+            dimensions: [{ id: Date.now(), name: 'Dimensión 1', items: 10, min: 1, max: 5 }]
         };
         setVariables([...variables, newVariable]);
     };
@@ -504,7 +504,7 @@ const RangeCalculator = () => {
     const addDimension = (varId) => {
         setVariables(variables.map(v => {
             if (v.id === varId) {
-                const newDimension = { id: Date.now(), name: `Dimensión ${v.dimensions.length + 1}`, items: 5 };
+                const newDimension = { id: Date.now(), name: `Dimensión ${v.dimensions.length + 1}`, items: 5, min: 1, max: 5 };
                 return { ...v, dimensions: [...v.dimensions, newDimension] };
             }
             return v;
@@ -523,9 +523,16 @@ const RangeCalculator = () => {
     const updateDimension = (varId, dimId, field, val) => {
         setVariables(variables.map(v => {
             if (v.id === varId) {
-                const newDimensions = v.dimensions.map(d =>
-                    d.id === dimId ? { ...d, [field]: field === 'items' ? parseInt(val) || 0 : val } : d
-                );
+                const newDimensions = v.dimensions.map(d => {
+                    if (d.id === dimId) {
+                        let parsedVal = val;
+                        if (['items', 'min', 'max'].includes(field)) {
+                            parsedVal = parseInt(val) || 0;
+                        }
+                        return { ...d, [field]: parsedVal };
+                    }
+                    return d;
+                });
                 return { ...v, dimensions: newDimensions };
             }
             return v;
@@ -534,26 +541,40 @@ const RangeCalculator = () => {
 
     const generateRanges = () => {
         const results = variables.flatMap(variable => {
-            const allDims = [...variable.dimensions, {
+            // Calcular minRaw y maxRaw para cada dimensión individualmente
+            const dimensionsWithRange = variable.dimensions.map(d => ({
+                ...d,
+                minRaw: d.items * (d.min !== undefined ? d.min : 1),
+                maxRaw: d.items * (d.max !== undefined ? d.max : 5)
+            }));
+
+            // Calcular minRaw y maxRaw para el total de la variable
+            const totalMinRaw = dimensionsWithRange.reduce((sum, d) => sum + d.minRaw, 0);
+            const totalMaxRaw = dimensionsWithRange.reduce((sum, d) => sum + d.maxRaw, 0);
+
+            const allDims = [...dimensionsWithRange, {
                 id: 'total',
                 name: `TOTAL (${variable.name})`,
-                items: variable.dimensions.reduce((sum, d) => sum + d.items, 0)
+                minRaw: totalMinRaw,
+                maxRaw: totalMaxRaw
             }];
 
+            const numLevels = levelConfig.isManual ? levelNames.length : levelConfig.count;
+
             return allDims.map(dim => {
-                const minRaw = dim.items * itemScale.min;
-                const maxRaw = dim.items * itemScale.max;
+                const minRaw = dim.minRaw;
+                const maxRaw = dim.maxRaw;
                 const range = maxRaw - minRaw;
-                const interval = range / levelConfig.count; // Intervalo matemático
+                const interval = numLevels > 0 ? range / numLevels : 0; // Intervalo matemático
 
                 const levels = [];
                 let currentLower = minRaw;
 
-                for (let i = 0; i < levelConfig.count; i++) {
+                for (let i = 0; i < numLevels; i++) {
                     // Lógica discreta simple
                     let upper = Math.floor(minRaw + interval * (i + 1));
                     // Ajuste fino para el último nivel para asegurar que toque el máximo
-                    if (i === levelConfig.count - 1) upper = maxRaw;
+                    if (i === numLevels - 1) upper = maxRaw;
 
                     // Ajuste para el siguiente nivel (si no es el primero, empieza donde terminó el anterior + 1 si son enteros)
                     // Aquí usamos una lógica inclusiva simple:
@@ -662,21 +683,7 @@ const RangeCalculator = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-5 space-y-6">
                 <Card className="p-5 space-y-4">
-                    <h3 className="font-bold text-slate-800 border-b pb-2">1. Escala del Ítem</h3>
-                    <div className="flex gap-4">
-                        <div className="flex-1">
-                            <label className="text-xs uppercase font-bold text-slate-500">Puntaje Mín</label>
-                            <input type="number" value={itemScale.min} onChange={e => setItemScale({ ...itemScale, min: parseInt(e.target.value) })} className="w-full p-2 border rounded mt-1" />
-                        </div>
-                        <div className="flex-1">
-                            <label className="text-xs uppercase font-bold text-slate-500">Puntaje Máx</label>
-                            <input type="number" value={itemScale.max} onChange={e => setItemScale({ ...itemScale, max: parseInt(e.target.value) })} className="w-full p-2 border rounded mt-1" />
-                        </div>
-                    </div>
-                </Card>
-
-                <Card className="p-5 space-y-4">
-                    <h3 className="font-bold text-slate-800 border-b pb-2">2. Estructura del Test</h3>
+                    <h3 className="font-bold text-slate-800 border-b pb-2">1. Estructura del Test</h3>
                     <div className="space-y-4">
                         {variables.map((v, vIdx) => (
                             <div key={v.id} className="p-3 bg-slate-50 rounded-lg">
@@ -689,12 +696,24 @@ const RangeCalculator = () => {
                                 />
                                 <div className="space-y-2 max-h-48 overflow-y-auto">
                                     {v.dimensions.map((d) => (
-                                        <div key={d.id} className="flex gap-2 items-center bg-white p-2 rounded">
-                                            <input type="text" value={d.name} onChange={e => updateDimension(v.id, d.id, 'name', e.target.value)} className="flex-1 p-1 text-sm border rounded" />
-                                            <input type="number" value={d.items} onChange={e => updateDimension(v.id, d.id, 'items', e.target.value)} className="w-16 p-1 text-sm border rounded text-center" placeholder="Items" />
-                                            {v.dimensions.length > 1 && (
-                                                <button onClick={() => removeDimension(v.id, d.id)} className="text-red-400 hover:text-red-600"><Trash2 size={16} /></button>
-                                            )}
+                                        <div key={d.id} className="flex flex-col gap-2 bg-white p-2 rounded">
+                                            <div className="flex gap-2 items-center">
+                                                <input type="text" value={d.name} onChange={e => updateDimension(v.id, d.id, 'name', e.target.value)} className="flex-1 p-1 text-sm border rounded" placeholder="Dimensión" />
+                                                <input type="number" value={d.items} onChange={e => updateDimension(v.id, d.id, 'items', e.target.value)} className="w-16 p-1 text-sm border rounded text-center" title="Cantidad de Ítems" placeholder="Ítems" />
+                                                {v.dimensions.length > 1 && (
+                                                    <button onClick={() => removeDimension(v.id, d.id)} className="text-red-400 hover:text-red-600"><Trash2 size={16} /></button>
+                                                )}
+                                            </div>
+                                            <div className="flex gap-2 items-center">
+                                                <div className="flex flex-1 items-center gap-1">
+                                                    <label className="text-[10px] uppercase font-bold text-slate-500">Mín</label>
+                                                    <input type="number" value={d.min} onChange={e => updateDimension(v.id, d.id, 'min', e.target.value)} className="w-full p-1 text-sm border rounded text-center" />
+                                                </div>
+                                                <div className="flex flex-1 items-center gap-1">
+                                                    <label className="text-[10px] uppercase font-bold text-slate-500">Máx</label>
+                                                    <input type="number" value={d.max} onChange={e => updateDimension(v.id, d.id, 'max', e.target.value)} className="w-full p-1 text-sm border rounded text-center" />
+                                                </div>
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
@@ -706,32 +725,66 @@ const RangeCalculator = () => {
                 </Card>
 
                 <Card className="p-5 space-y-4">
-                    <h3 className="font-bold text-slate-800 border-b pb-2">3. Niveles Cualitativos</h3>
+                    <h3 className="font-bold text-slate-800 border-b pb-2">2. Niveles Cualitativos</h3>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
                         <div className="md:col-span-1">
                             <label className="block text-sm font-medium text-slate-600 mb-1">Cant. Niveles</label>
-                            <select value={levelConfig.count} onChange={e => setLevelConfig({ ...levelConfig, count: parseInt(e.target.value) })} className="w-full p-2 border rounded bg-white">
+                            <select
+                                value={levelConfig.isManual ? 'manual' : levelConfig.count}
+                                onChange={e => {
+                                    if (e.target.value === 'manual') {
+                                        setLevelConfig({ ...levelConfig, isManual: true });
+                                    } else {
+                                        setLevelConfig({ ...levelConfig, count: parseInt(e.target.value), isManual: false });
+                                    }
+                                }}
+                                className="w-full p-2 border rounded bg-white"
+                            >
                                 <option value={2}>2 (Dicotómico)</option>
                                 <option value={3}>3 (Tricotómico)</option>
                                 <option value={4}>4 (Cuartiles)</option>
                                 <option value={5}>5 (Pentatómico)</option>
+                                <option value="manual">Manual</option>
                             </select>
                         </div>
                         <div className="md:col-span-2">
-                            <label className="block text-sm font-medium text-slate-600 mb-1">Etiquetas</label>
+                            <div className="flex justify-between items-center mb-1">
+                                <label className="block text-sm font-medium text-slate-600">Etiquetas</label>
+                                {levelConfig.isManual && (
+                                    <button
+                                        onClick={() => setLevelNames([...levelNames, `Nivel ${levelNames.length + 1}`])}
+                                        className="text-xs text-blue-600 flex items-center hover:underline"
+                                    >
+                                        <Plus size={12} className="mr-1" /> Añadir Nivel
+                                    </button>
+                                )}
+                            </div>
                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                                 {levelNames.map((name, i) => (
-                                    <input
-                                        key={i}
-                                        type="text"
-                                        value={name}
-                                        onChange={e => {
-                                            const newNames = [...levelNames];
-                                            newNames[i] = e.target.value;
-                                            setLevelNames(newNames);
-                                        }}
-                                        className="w-full p-2 border rounded"
-                                    />
+                                    <div key={i} className="flex gap-1 items-center">
+                                        <input
+                                            type="text"
+                                            value={name}
+                                            onChange={e => {
+                                                const newNames = [...levelNames];
+                                                newNames[i] = e.target.value;
+                                                setLevelNames(newNames);
+                                            }}
+                                            className="w-full p-2 border rounded text-sm"
+                                        />
+                                        {levelConfig.isManual && levelNames.length > 2 && (
+                                            <button
+                                                onClick={() => {
+                                                    const newNames = levelNames.filter((_, idx) => idx !== i);
+                                                    setLevelNames(newNames);
+                                                }}
+                                                className="text-red-400 hover:text-red-600 p-1"
+                                                title="Eliminar Nivel"
+                                            >
+                                                <X size={14} />
+                                            </button>
+                                        )}
+                                    </div>
                                 ))}
                             </div>
                         </div>
@@ -746,7 +799,7 @@ const RangeCalculator = () => {
                         <div className="bg-slate-800 text-white p-4 flex justify-between items-center">
                             <div>
                                 <h3 className="font-bold text-lg">Tabla de Baremos</h3>
-                                <p className="text-slate-400 text-sm">{variables.map(v => v.name).join(' & ')} • Escala {itemScale.min}-{itemScale.max}</p>
+                                <p className="text-slate-400 text-sm">{variables.map(v => v.name).join(' & ')}</p>
                             </div>
                             <div className="flex gap-2 items-center">
                                 {copySuccess && <span className="text-xs text-emerald-500 animate-pulse">¡Copiado!</span>}
