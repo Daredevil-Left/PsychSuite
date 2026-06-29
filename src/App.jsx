@@ -23,7 +23,8 @@ import {
     Activity,
     ArrowLeft,
     MessageCircle,
-    Send
+    Send,
+    Wand2
 } from 'lucide-react';
 import ChatbotAI from './ChatbotAI';
 
@@ -1345,6 +1346,197 @@ const SurveyConfig = ({ xlsxReady }) => {
 
 // --- HERRAMIENTA 4: RECODIFICACIÓN ---
 
+// --- HERRAMIENTA 6: PREPARACION DE DATOS (DataTransformer) ---
+
+const DataTransformer = ({ xlsxReady }) => {
+    const [rawData, setRawData] = useState({ rows: [], headers: [] });
+    const [uniqueValues, setUniqueValues] = useState([]);
+    const [mapping, setMapping] = useState({});
+
+    const handleFileUpload = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (evt) => {
+            const wb = XLSX.read(evt.target.result, { type: 'binary' });
+            const ws = wb.Sheets[wb.SheetNames[0]];
+            const json = XLSX.utils.sheet_to_json(ws, { header: 1 });
+
+            if (json.length > 0) {
+                const numCols = json[0].length;
+                const headers = Array.from({ length: numCols }, (_, i) => `Col ${i + 1}`);
+
+                // Extract unique text values
+                const uniques = new Set();
+                json.forEach(row => {
+                    row.forEach(cell => {
+                        if (cell !== undefined && cell !== null && cell !== '') {
+                            // Convert to string to safely compare and store
+                            const cellStr = String(cell).trim();
+                            // Only add if it's not a purely numeric string, or if we want to map everything
+                            // Let's just add all non-empty strings to allow full flexibility.
+                            if (isNaN(parseFloat(cellStr)) || cellStr.match(/^[a-zA-Z]/)) {
+                                uniques.add(cellStr);
+                            }
+                        }
+                    });
+                });
+
+                const uniqueArr = Array.from(uniques).sort();
+
+                setRawData({ rows: json, headers: headers });
+                setUniqueValues(uniqueArr);
+
+                // Initialize mapping with empty strings
+                const initialMapping = {};
+                uniqueArr.forEach(val => {
+                    initialMapping[val] = '';
+                });
+                setMapping(initialMapping);
+            }
+        };
+        reader.readAsBinaryString(file);
+    };
+
+    const handleMappingChange = (val, newNum) => {
+        setMapping(prev => ({
+            ...prev,
+            [val]: newNum
+        }));
+    };
+
+    const transformedRows = useMemo(() => {
+        if (!rawData.rows.length) return [];
+        return rawData.rows.map(row => {
+            return row.map(cell => {
+                if (cell === undefined || cell === null || cell === '') return cell;
+
+                const cellStr = String(cell).trim();
+                if (mapping[cellStr] !== undefined && mapping[cellStr] !== '') {
+                    // Try parsing as number
+                    const numValue = parseFloat(mapping[cellStr]);
+                    return isNaN(numValue) ? mapping[cellStr] : numValue;
+                }
+                return cell;
+            });
+        });
+    }, [rawData, mapping]);
+
+    const exportData = () => {
+        const ws = XLSX.utils.aoa_to_sheet(transformedRows); // Note: Without dummy headers
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "Datos");
+        XLSX.writeFile(wb, "datos_preparados.xlsx");
+    };
+
+    return (
+        <div className="space-y-6">
+            <Card className="p-5">
+                <h3 className="font-bold text-lg mb-4 text-slate-800 flex items-center">
+                    <Wand2 className="mr-2 text-blue-600" size={20} /> Transformación de Texto a Número (Likert)
+                </h3>
+                <p className="text-sm text-slate-600 mb-6">
+                    Sube tu Excel con respuestas de texto (ej. "Siempre", "Nunca"). El sistema detectará las palabras únicas en todo el documento para que puedas asignarles un valor numérico.
+                </p>
+
+                <div className="flex gap-4">
+                    <div className="relative w-64">
+                        <input
+                            type="file"
+                            accept=".xlsx, .csv"
+                            onChange={handleFileUpload}
+                            className="absolute inset-0 w-full opacity-0 cursor-pointer"
+                            disabled={!xlsxReady}
+                        />
+                        <Button variant="primary" icon={Upload} disabled={!xlsxReady} className="w-full justify-center">
+                            Cargar Datos (Sin encabezado)
+                        </Button>
+                    </div>
+                    {transformedRows.length > 0 && (
+                        <Button variant="success" icon={Download} onClick={exportData}>
+                            Descargar Excel Limpio
+                        </Button>
+                    )}
+                </div>
+            </Card>
+
+            {rawData.rows.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    {/* Panel de mapeo */}
+                    <Card className="p-0 overflow-hidden md:col-span-1 h-[600px] flex flex-col border-blue-200 shadow-md">
+                        <div className="bg-blue-600 text-white p-3 text-sm font-bold flex justify-between items-center">
+                            <span>Valores Encontrados</span>
+                            <span className="bg-blue-800 px-2 py-0.5 rounded text-xs">{uniqueValues.length}</span>
+                        </div>
+                        <div className="p-4 bg-blue-50/50 border-b border-blue-100">
+                            <p className="text-xs text-blue-800">Asigna un número a cada palabra para transformarla en la tabla.</p>
+                        </div>
+                        <div className="overflow-auto flex-1 p-4 space-y-3">
+                            {uniqueValues.length === 0 ? (
+                                <p className="text-sm text-slate-500 text-center mt-10">No se encontraron textos para recodificar.</p>
+                            ) : (
+                                uniqueValues.map((val, idx) => (
+                                    <div key={idx} className="flex items-center gap-3 bg-white p-2 rounded border shadow-sm">
+                                        <div className="flex-1 text-sm font-medium text-slate-700 truncate" title={val}>
+                                            {val}
+                                        </div>
+                                        <ArrowLeftRight size={14} className="text-slate-400 shrink-0" />
+                                        <input
+                                            type="number"
+                                            className="w-20 p-1.5 text-sm border rounded bg-slate-50 text-center font-bold text-blue-700 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                                            placeholder="Num"
+                                            value={mapping[val]}
+                                            onChange={(e) => handleMappingChange(val, e.target.value)}
+                                        />
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </Card>
+
+                    {/* Vista Previa */}
+                    <Card className="p-0 overflow-hidden md:col-span-2 h-[600px] flex flex-col shadow-md">
+                        <div className="bg-slate-800 text-white p-3 text-sm font-bold flex justify-between items-center">
+                            <span>Vista Previa del Resultado</span>
+                            <span className="text-xs font-normal text-slate-300">{rawData.rows.length} filas</span>
+                        </div>
+                        <div className="overflow-auto flex-1 bg-slate-50">
+                            <table className="w-full text-xs text-center border-collapse">
+                                <tbody>
+                                    {transformedRows.slice(0, 100).map((r, i) => (
+                                        <tr key={i} className="hover:bg-slate-100">
+                                            {r.map((c, j) => {
+                                                const origVal = rawData.rows[i][j];
+                                                const origStr = origVal !== undefined && origVal !== null ? String(origVal).trim() : '';
+                                                const isTransformed = mapping[origStr] !== undefined && mapping[origStr] !== '' && String(c) === String(mapping[origStr]);
+
+                                                return (
+                                                    <td
+                                                        key={j}
+                                                        className={`p-2 border min-w-[60px] ${isTransformed ? 'bg-emerald-100 font-bold text-emerald-800' : 'text-slate-600'}`}
+                                                    >
+                                                        {c !== undefined && c !== null ? c : <span className="text-slate-300">-</span>}
+                                                    </td>
+                                                )
+                                            })}
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                            {transformedRows.length > 100 && (
+                                <div className="p-3 text-center text-xs text-slate-500 border-t bg-white">
+                                    Mostrando 100 de {transformedRows.length} filas. El archivo descargado incluirá todas.
+                                </div>
+                            )}
+                        </div>
+                    </Card>
+                </div>
+            )}
+        </div>
+    );
+};
+
+
 const LikertRecoder = ({ xlsxReady }) => {
     const [config, setConfig] = useState({ min: 1, max: 5 });
     const [rawData, setRawData] = useState({ headers: [], rows: [] });
@@ -1925,6 +2117,7 @@ const App = () => {
         { id: 'ranges', label: 'Baremos y Rangos', icon: Table },
         { id: 'survey', label: 'Gestión de Encuesta', icon: FileSpreadsheet },
         { id: 'recode', label: 'Recodificador Likert', icon: ArrowLeftRight },
+        { id: 'transform', label: 'Preparación de Datos', icon: Wand2 },
     ];
 
     return (
@@ -1980,6 +2173,7 @@ const App = () => {
                         {activeTab === 'ranges' && <RangeCalculator />}
                         {activeTab === 'survey' && <SurveyConfig xlsxReady={xlsxReady} />}
                         {activeTab === 'recode' && <LikertRecoder xlsxReady={xlsxReady} />}
+                        {activeTab === 'transform' && <DataTransformer xlsxReady={xlsxReady} />}
                     </div>
                 </div>
             </main>
